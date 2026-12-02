@@ -2,6 +2,7 @@
 
 import os
 import sys
+import html
 import base64
 import json
 import time
@@ -11,41 +12,38 @@ import traceback
 from datetime import datetime, timezone, timedelta
 from playwright.sync_api import sync_playwright
 
-# 环境变量配置(私库可直接在双引号内填写,session建议填写secrets,需要自动更新)
-USER_ID      = os.getenv("USER_ID") or ""  # 用户ID,必填,登录后右上角个人设置里进去就看到ID了,一般是6位数
-SESSION      = os.getenv("SESSION") or ""  # session必填,登录后F12或右键检查菜单进去,选择应用程序或Appcations栏,找到cookie,右边找到session的值
-TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN") or ""  # Telegram bot token,不需要通知可以留空
-TG_CHAT_ID   = os.getenv("TG_CHAT_ID") or ""    # Telegram chat id
+USER_ID      = (os.getenv("USER_ID") or "").strip()
+SESSION      = (os.getenv("SESSION") or "").strip()
+ACCESS_TOKEN = (os.getenv("ACCESS_TOKEN") or "").strip()
+TG_BOT_TOKEN = (os.getenv("TG_BOT_TOKEN") or "").strip()
+TG_CHAT_ID   = (os.getenv("TG_CHAT_ID") or "").strip()
 
 SITE_URL = "https://anyrouter.top"
-SESSION_TTL_DAYS = 30  # Session 有效期 30 天，剩余 < 3 天则更新
+SESSION_TTL_DAYS = 30
 SESSION_THRESHOLD_DAYS = 3
-QUOTA_PER_DOLLAR = 500000 
+QUOTA_PER_DOLLAR = 500000
 WAF_COOKIE_NAMES = ["acw_tc", "cdn_sec_tc", "acw_sc__v2"]
 
-# 工具函数
+
 def log(level: str, msg: str):
-    """带时间戳的日志输出"""
     ts = datetime.now().strftime("%H:%M:%S")
     print(f"[{ts}] [{level}] {msg}", flush=True)
+
 
 def decode_session_timestamp(session_value: str) -> int | None:
     if not session_value:
         return None
 
-    # 策略 1：直接按 | 分割（gorilla securecookie 标准格式）
     parts = session_value.split("|")
     if parts and parts[0].strip().isdigit():
         return int(parts[0].strip())
 
-    # 策略 2：可能是 URL 编码的 |（%7C）
     if "%7C" in session_value or "%7c" in session_value:
         decoded_url = session_value.replace("%7C", "|").replace("%7c", "|")
         parts = decoded_url.split("|")
         if parts and parts[0].strip().isdigit():
             return int(parts[0].strip())
 
-    # 策略 3：整体 base64 编码的情况（某些部署可能额外编码了一层）
     try:
         padded = session_value + "=" * (4 - len(session_value) % 4) if len(session_value) % 4 else session_value
         try:
@@ -60,6 +58,7 @@ def decode_session_timestamp(session_value: str) -> int | None:
         pass
 
     return None
+
 
 def check_session_expiry(session_value: str):
     timestamp = decode_session_timestamp(session_value)
@@ -87,8 +86,8 @@ def check_session_expiry(session_value: str):
 
     return remaining_days, need_update
 
+
 def update_github_secret(secret_name: str, new_value: str) -> bool:
-    """通过 gh CLI 更新 GitHub Actions Secret"""
     if not new_value:
         log("WARN", f"跳过更新 {secret_name}：新值为空")
         return False
@@ -111,8 +110,8 @@ def update_github_secret(secret_name: str, new_value: str) -> bool:
         log("ERROR", f"异常: {e}")
         return False
 
+
 def send_telegram(message: str) -> bool:
-    """发送 Telegram 消息"""
     if not TG_BOT_TOKEN or not TG_CHAT_ID:
         log("WARN", "Telegram 配置不完整，跳过发送")
         print(f"--- 消息内容 ---\n{message}\n---------------")
@@ -124,6 +123,7 @@ def send_telegram(message: str) -> bool:
             "chat_id": TG_CHAT_ID,
             "text": message,
             "parse_mode": "HTML",
+            "disable_web_page_preview": True,
         }
         resp = requests.post(url, json=data, timeout=30)
         resp.raise_for_status()
@@ -133,14 +133,9 @@ def send_telegram(message: str) -> bool:
         log("ERROR", f"Telegram 发送失败: {e}")
         return False
 
-# WAF Cookie 获取
-def get_waf_cookies() -> dict:
-    """
-    使用 Playwright 浏览器访问登录页面，获取 WAF Cookie。
-    WAF Cookie 包括: acw_tc, cdn_sec_tc, acw_sc__v2
-    """
-    log("INFO", f"使用浏览器获取 WAF Cookie（访问 {SITE_URL}/login）...")
 
+def get_waf_cookies() -> dict:
+    log("INFO", f"使用浏览器获取 WAF Cookie（访问 {SITE_URL}/login）...")
     waf_cookies = {}
 
     with sync_playwright() as p:
@@ -157,8 +152,8 @@ def get_waf_cookies() -> dict:
         context = browser.new_context(
             viewport={"width": 1280, "height": 720},
             user_agent=(
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
             ),
         )
 
@@ -169,15 +164,18 @@ def get_waf_cookies() -> dict:
         except Exception as e:
             log("WARN", f"访问登录页面失败: {e}")
 
-        # 等待 WAF Cookie 生成
-        page.wait_for_timeout(3000)
-
-        cookies = context.cookies()
-        for cookie in cookies:
-            name = cookie.get("name")
-            value = cookie.get("value")
-            if name in WAF_COOKIE_NAMES and value:
-                waf_cookies[name] = value
+        deadline = time.time() + 12
+        while time.time() < deadline:
+            current = {
+                c.get("name"): c.get("value")
+                for c in context.cookies()
+                if c.get("name") in WAF_COOKIE_NAMES and c.get("value")
+            }
+            if len(current) == len(WAF_COOKIE_NAMES):
+                waf_cookies = current
+                break
+            waf_cookies = current
+            page.wait_for_timeout(500)
 
         browser.close()
 
@@ -188,17 +186,16 @@ def get_waf_cookies() -> dict:
 
     return waf_cookies
 
-# API 调用
+
 def build_headers() -> dict:
-    """构建 API 请求头"""
-    return {
+    headers = {
         "User-Agent": (
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
         ),
         "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Accept-Encoding": "gzip, deflate, br, zstd",
+        "Accept-Language": "zh-CN,zh-SG;q=0.9,zh;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
         "Referer": SITE_URL,
         "Origin": SITE_URL,
         "Connection": "keep-alive",
@@ -208,18 +205,16 @@ def build_headers() -> dict:
         "new-api-user": USER_ID,
     }
 
+    if ACCESS_TOKEN:
+        token = ACCESS_TOKEN
+        if not token.lower().startswith("bearer "):
+            token = f"Bearer {token}"
+        headers["Authorization"] = token
+
+    return headers
+
+
 def get_user_info(session: requests.Session, headers: dict) -> dict | None:
-    """
-    通过 /api/user/self 接口获取用户信息。
-    返回:
-      {
-        "quota": int,           # 剩余 quota
-        "used_quota": int,      # 已使用 quota
-        "username": str,        # 用户名
-        "id": int,              # 用户 ID
-        "raw": dict,            # 原始数据
-      }
-    """
     url = f"{SITE_URL}/api/user/self"
     try:
         resp = session.get(url, headers=headers, timeout=30)
@@ -243,10 +238,8 @@ def get_user_info(session: requests.Session, headers: dict) -> dict | None:
 
     return None
 
+
 def do_check_in(session: requests.Session, headers: dict) -> bool:
-    """
-    调用签到接口 POST /api/user/sign_in
-    """
     url = f"{SITE_URL}/api/user/sign_in"
 
     checkin_headers = headers.copy()
@@ -254,7 +247,7 @@ def do_check_in(session: requests.Session, headers: dict) -> bool:
     checkin_headers["X-Requested-With"] = "XMLHttpRequest"
 
     try:
-        resp = session.post(url, headers=checkin_headers, timeout=30)
+        resp = session.post(url, headers=checkin_headers, json={}, timeout=30)
         log("INFO", f"签到接口响应: HTTP {resp.status_code}")
 
         if resp.status_code == 200:
@@ -284,8 +277,8 @@ def do_check_in(session: requests.Session, headers: dict) -> bool:
         log("ERROR", f"签到请求异常: {e}")
         return False
 
+
 def format_balance(quota: int) -> str:
-    """将 quota 转换为美元显示"""
     if quota is None:
         return "N/A"
     balance = quota / QUOTA_PER_DOLLAR
@@ -293,50 +286,52 @@ def format_balance(quota: int) -> str:
         return f"{int(balance)}$"
     return f"{balance:.2f}$"
 
-# 主流程
+
 def run_checkin():
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     log("INFO", "=" * 50)
     log("INFO", "Anyrouter 领币脚本启动")
     log("INFO", f"时间: {now_str}")
-    log("INFO", f"用户 ID: {USER_ID}")
+    log("INFO", f"用户 ID: {USER_ID or '(未设置)'}")
     log("INFO", "=" * 50)
 
-    if not SESSION:
-        log("ERROR", "SESSION 未配置，请设置 SESSION 环境变量")
+    if not USER_ID:
+        log("ERROR", "USER_ID 未配置，请设置 USER_ID 环境变量")
         sys.exit(1)
 
-    # ---------- Step 1: 获取 WAF Cookie ----------
+    if not SESSION and not ACCESS_TOKEN:
+        log("ERROR", "SESSION 和 ACCESS_TOKEN 均未配置，请至少设置其中一项")
+        sys.exit(1)
+
     waf_cookies = get_waf_cookies()
 
-    # ---------- Step 2: 构建 HTTP Session ----------
     session = requests.Session()
-
-    # 设置所有 Cookie: WAF Cookie + Session Cookie + user_id
     all_cookies = {}
     all_cookies.update(waf_cookies)
-    all_cookies["session"] = SESSION
+    if SESSION:
+        all_cookies["session"] = SESSION
+        all_cookies["new_api_has_session"] = "1"
     all_cookies["user_id"] = USER_ID
 
     for name, value in all_cookies.items():
         session.cookies.set(name, value, domain="anyrouter.top", path="/")
 
     log("INFO", f"已设置 {len(all_cookies)} 个 Cookie: {list(all_cookies.keys())}")
+    log("INFO", f"Authorization 请求头状态: {'已配置' if ACCESS_TOKEN else '未配置'}")
 
     headers = build_headers()
 
-    # ---------- Step 3: 验证登录状态并获取初始余额 ----------
     log("INFO", "通过 API 验证登录状态...")
     user_info_1 = get_user_info(session, headers)
 
     if not user_info_1:
-        log("ERROR", "API 验证失败，Session 可能已过期")
+        log("ERROR", "API 验证失败，ACCESS_TOKEN 或 SESSION 可能已过期")
         send_telegram(
             f"❌ <b>Anyrouter 登录失败</b>\n"
-            f"👤 账户: {USER_ID}\n"
+            f"👤 账户: {html.escape(USER_ID)}\n"
             f"⏱️ 时间: {now_str}\n"
-            f"📝 原因: Session 已过期，请尽快更新 SESSION"
+            f"📝 原因: 鉴权失败，请检查并更新 ACCESS_TOKEN / SESSION"
         )
         sys.exit(1)
 
@@ -348,11 +343,9 @@ def run_checkin():
     log("INFO", f"初始余额: {first_balance}")
     log("INFO", f"API Quota: {user_info_1.get('quota')}, Used: {user_info_1.get('used_quota')}")
 
-    # ---------- Step 4: 签到领币 ----------
     log("INFO", "执行签到领币...")
-    checkin_success = do_check_in(session, headers)
+    do_check_in(session, headers)
 
-    # ---------- Step 5: 等待 3 秒后重新获取余额 ----------
     log("INFO", "等待 3 秒后重新获取余额...")
     time.sleep(3)
 
@@ -362,17 +355,13 @@ def run_checkin():
     if user_info_2:
         log("INFO", f"API Quota: {user_info_2.get('quota')}, Used: {user_info_2.get('used_quota')}")
 
-    # ---------- Step 6: 检查余额变化 ----------
-    balance_changed = first_balance != second_balance
-    if balance_changed:
+    if first_balance != second_balance:
         log("INFO", f"✅ 余额发生变化: {first_balance} → {second_balance}")
     else:
         log("INFO", f"余额未变化: {first_balance}")
 
-    # ---------- Step 7: 检查 Session 有效期 ----------
     remaining_days, need_update = check_session_expiry(SESSION)
 
-    # ---------- Step 8: 若 Session 即将过期，更新 GitHub Secret ----------
     session_status = ""
     if need_update:
         log("WARN", "Session 即将过期，尝试更新 GitHub Secret...")
@@ -387,19 +376,18 @@ def run_checkin():
         else:
             session_status = "⚠️ Session 有效期未知"
 
-    # ---------- Step 9: 发送 Telegram 通知 ----------
     message = (
         f"🎁 <b>Anyrouter 签到通知</b>\n\n"
-        f"👤 登录账户: {USER_ID}\n"
-        f"💰 昨日余额: {first_balance}\n"
-        f"💰 当前余额: {second_balance}\n"
+        f"👤 登录账户: {html.escape(USER_ID)}\n"
+        f"💰 昨日余额: {html.escape(first_balance)}\n"
+        f"💰 当前余额: {html.escape(second_balance)}\n"
         f"⏱️ 登录时间: {now_str}\n"
-        f"📋 {session_status}"
+        f"📋 {html.escape(session_status)}"
     )
 
     send_telegram(message)
-
     log("INFO", "=== 脚本执行完毕 ===")
+
 
 def main():
     try:
@@ -413,11 +401,12 @@ def main():
         log("ERROR", traceback.format_exc())
         send_telegram(
             f"❌ <b>Anyrouter 脚本异常</b>\n"
-            f"👤 账户: {USER_ID}\n"
+            f"👤 账户: {html.escape(USER_ID)}\n"
             f"⏱️ 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
-            f"📝 错误: {error_msg}"
+            f"📝 错误: <code>{html.escape(error_msg)}</code>"
         )
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
