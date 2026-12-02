@@ -37,10 +37,11 @@ jobs:
         env:
           USER_ID: ${{ secrets.USER_ID }}
           SESSION: ${{ secrets.SESSION }}
+          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python app.py
-        
+
       - name: 🧹 clear old run jobs
         if: always()
         env:
