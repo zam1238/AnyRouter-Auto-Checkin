@@ -13,7 +13,6 @@ from playwright.sync_api import sync_playwright
 # 环境变量配置（建议放在 GitHub Actions Secrets）
 USER_ID      = (os.getenv("USER_ID") or "").strip()
 SESSION      = (os.getenv("SESSION") or "").strip()
-ACCESS_TOKEN = (os.getenv("ACCESS_TOKEN") or "").strip()
 TG_BOT_TOKEN = (os.getenv("TG_BOT_TOKEN") or "").strip()
 TG_CHAT_ID   = (os.getenv("TG_CHAT_ID") or "").strip()
 
@@ -107,8 +106,8 @@ def get_waf_cookies() -> dict:
 
 
 def build_headers() -> dict:
-    """构建 API 请求头"""
-    headers = {
+    """构建 API 请求头（仅使用 SESSION Cookie，不携带 Authorization）"""
+    return {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
@@ -125,31 +124,19 @@ def build_headers() -> dict:
         "new-api-user": USER_ID,
     }
 
-    if ACCESS_TOKEN:
-        token = ACCESS_TOKEN
-        if not token.lower().startswith("bearer "):
-            token = f"Bearer {token}"
-        headers["Authorization"] = token
-
-    return headers
-
 
 def diagnose_auth_failure(status_code: int, raw_text: str) -> str:
     """根据 HTTP 状态码与接口返回信息判断具体哪个凭据失效"""
     text_lower = (raw_text or "").lower()
 
     if "access token" in text_lower or "auth_unauthorized" in text_lower or "jwt" in text_lower:
-        return "ACCESS_TOKEN 已失效，请更新 GitHub Secret 中的 ACCESS_TOKEN"
+        return "服务端要求 ACCESS_TOKEN（当前未携带），若不想手动更新建议停用工作流"
 
     if "session" in text_lower:
         return "SESSION 已失效，请更新 GitHub Secret 中的 SESSION"
 
     if status_code in (401, 403):
-        if ACCESS_TOKEN and SESSION:
-            return "ACCESS_TOKEN 或 SESSION 已失效，请重新获取并更新"
-        if ACCESS_TOKEN:
-            return "ACCESS_TOKEN 已失效，请更新 ACCESS_TOKEN"
-        return "SESSION 已失效，请更新 SESSION"
+        return "SESSION 已失效或当前接口需 ACCESS_TOKEN，请更新 SESSION 或停用工作流"
 
     return f"接口鉴权异常（HTTP {status_code}）"
 
@@ -256,8 +243,8 @@ def run_checkin():
         log("ERROR", "USER_ID 未配置，请设置 USER_ID 环境变量")
         sys.exit(1)
 
-    if not ACCESS_TOKEN and not SESSION:
-        log("ERROR", "ACCESS_TOKEN 和 SESSION 均未配置，请至少设置其中一项")
+    if not SESSION:
+        log("ERROR", "SESSION 未配置，请设置 SESSION 环境变量")
         sys.exit(1)
 
     waf_cookies = get_waf_cookies()
@@ -265,16 +252,14 @@ def run_checkin():
     session = requests.Session()
     all_cookies = {}
     all_cookies.update(waf_cookies)
-    if SESSION:
-        all_cookies["session"] = SESSION
-        all_cookies["new_api_has_session"] = "1"
+    all_cookies["session"] = SESSION
+    all_cookies["new_api_has_session"] = "1"
     all_cookies["user_id"] = USER_ID
 
     for name, value in all_cookies.items():
         session.cookies.set(name, value, domain="anyrouter.top", path="/")
 
     log("INFO", f"已设置 {len(all_cookies)} 个 Cookie: {list(all_cookies.keys())}")
-    log("INFO", f"Authorization 请求头状态: {'已配置' if ACCESS_TOKEN else '未配置'}")
 
     headers = build_headers()
 
