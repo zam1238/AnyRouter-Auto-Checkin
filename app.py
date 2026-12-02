@@ -221,6 +221,9 @@ def do_check_in(session: requests.Session, headers: dict) -> tuple[bool, str]:
                     return True, "✅ 签到成功"
                 log("WARN", f"签到响应格式异常: {resp.text[:200]}")
                 return False, "⚠️ 签到响应格式异常"
+        elif resp.status_code == 404:
+            log("INFO", f"签到接口返回 404（可能今日已处理或入口已关闭）: {url}")
+            return True, "ℹ️ 今日已处理或签到入口已关闭（404）"
         else:
             reason = diagnose_auth_failure(resp.status_code, resp.text)
             log("WARN", f"签到失败: HTTP {resp.status_code}: {resp.text[:200]}")
