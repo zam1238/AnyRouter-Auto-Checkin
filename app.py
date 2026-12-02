@@ -3,15 +3,14 @@
 import os
 import sys
 import html
-import base64
 import json
 import time
-import subprocess
 import requests
 import traceback
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
 from playwright.sync_api import sync_playwright
 
+# 环境变量配置（建议放在 GitHub Actions Secrets）
 USER_ID      = (os.getenv("USER_ID") or "").strip()
 SESSION      = (os.getenv("SESSION") or "").strip()
 ACCESS_TOKEN = (os.getenv("ACCESS_TOKEN") or "").strip()
@@ -19,99 +18,18 @@ TG_BOT_TOKEN = (os.getenv("TG_BOT_TOKEN") or "").strip()
 TG_CHAT_ID   = (os.getenv("TG_CHAT_ID") or "").strip()
 
 SITE_URL = "https://anyrouter.top"
-SESSION_TTL_DAYS = 30
-SESSION_THRESHOLD_DAYS = 3
 QUOTA_PER_DOLLAR = 500000
 WAF_COOKIE_NAMES = ["acw_tc", "cdn_sec_tc", "acw_sc__v2"]
 
 
 def log(level: str, msg: str):
+    """带时间戳的日志输出"""
     ts = datetime.now().strftime("%H:%M:%S")
     print(f"[{ts}] [{level}] {msg}", flush=True)
 
 
-def decode_session_timestamp(session_value: str) -> int | None:
-    if not session_value:
-        return None
-
-    parts = session_value.split("|")
-    if parts and parts[0].strip().isdigit():
-        return int(parts[0].strip())
-
-    if "%7C" in session_value or "%7c" in session_value:
-        decoded_url = session_value.replace("%7C", "|").replace("%7c", "|")
-        parts = decoded_url.split("|")
-        if parts and parts[0].strip().isdigit():
-            return int(parts[0].strip())
-
-    try:
-        padded = session_value + "=" * (4 - len(session_value) % 4) if len(session_value) % 4 else session_value
-        try:
-            decoded = base64.urlsafe_b64decode(padded)
-        except Exception:
-            decoded = base64.b64decode(padded)
-        decoded_str = decoded.decode("utf-8", errors="ignore")
-        parts = decoded_str.split("|")
-        if parts and parts[0].strip().isdigit():
-            return int(parts[0].strip())
-    except Exception:
-        pass
-
-    return None
-
-
-def check_session_expiry(session_value: str):
-    timestamp = decode_session_timestamp(session_value)
-    if not timestamp:
-        log("WARN", "无法解码 Session 时间戳，跳过期检查")
-        return None, False
-
-    created_time = datetime.fromtimestamp(timestamp, tz=timezone.utc)
-    expiry_time = created_time + timedelta(days=SESSION_TTL_DAYS)
-    now = datetime.now(tz=timezone.utc)
-
-    remaining = expiry_time - now
-    remaining_days = remaining.total_seconds() / 86400
-
-    created_local = created_time.astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    expiry_local = expiry_time.astimezone().strftime("%Y-%m-%d %H:%M:%S")
-
-    log("INFO", f"Session 创建时间: {created_local}")
-    log("INFO", f"Session 过期时间: {expiry_local}")
-    log("INFO", f"剩余有效时间: {remaining_days:.2f} 天")
-
-    need_update = remaining_days < SESSION_THRESHOLD_DAYS
-    if need_update:
-        log("WARN", f"Session 剩余 {remaining_days:.2f} 天 < {SESSION_THRESHOLD_DAYS} 天，需要更新！")
-
-    return remaining_days, need_update
-
-
-def update_github_secret(secret_name: str, new_value: str) -> bool:
-    if not new_value:
-        log("WARN", f"跳过更新 {secret_name}：新值为空")
-        return False
-
-    masked = new_value[:4] + "..." + new_value[-4:] if len(new_value) > 8 else "***"
-    log("INFO", f"🔄 更新 Secret: {secret_name} (新值: {masked})")
-
-    try:
-        proc = subprocess.run(
-            ["gh", "secret", "set", secret_name, "--body", new_value],
-            capture_output=True, text=True, timeout=30, check=False,
-        )
-        if proc.returncode == 0:
-            log("INFO", f"✅ {secret_name} 更新成功")
-            return True
-        else:
-            log("ERROR", f"更新失败: {proc.stderr.strip()}")
-            return False
-    except Exception as e:
-        log("ERROR", f"异常: {e}")
-        return False
-
-
 def send_telegram(message: str) -> bool:
+    """发送 Telegram 消息"""
     if not TG_BOT_TOKEN or not TG_CHAT_ID:
         log("WARN", "Telegram 配置不完整，跳过发送")
         print(f"--- 消息内容 ---\n{message}\n---------------")
@@ -135,6 +53,7 @@ def send_telegram(message: str) -> bool:
 
 
 def get_waf_cookies() -> dict:
+    """使用 Playwright 浏览器访问登录页面，获取 WAF Cookie"""
     log("INFO", f"使用浏览器获取 WAF Cookie（访问 {SITE_URL}/login）...")
     waf_cookies = {}
 
@@ -188,6 +107,7 @@ def get_waf_cookies() -> dict:
 
 
 def build_headers() -> dict:
+    """构建 API 请求头"""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -214,7 +134,31 @@ def build_headers() -> dict:
     return headers
 
 
-def get_user_info(session: requests.Session, headers: dict) -> dict | None:
+def diagnose_auth_failure(status_code: int, raw_text: str) -> str:
+    """根据 HTTP 状态码与接口返回信息判断具体哪个凭据失效"""
+    text_lower = (raw_text or "").lower()
+
+    if "access token" in text_lower or "auth_unauthorized" in text_lower or "jwt" in text_lower:
+        return "ACCESS_TOKEN 已失效，请更新 GitHub Secret 中的 ACCESS_TOKEN"
+
+    if "session" in text_lower:
+        return "SESSION 已失效，请更新 GitHub Secret 中的 SESSION"
+
+    if status_code in (401, 403):
+        if ACCESS_TOKEN and SESSION:
+            return "ACCESS_TOKEN 或 SESSION 已失效，请重新获取并更新"
+        if ACCESS_TOKEN:
+            return "ACCESS_TOKEN 已失效，请更新 ACCESS_TOKEN"
+        return "SESSION 已失效，请更新 SESSION"
+
+    return f"接口鉴权异常（HTTP {status_code}）"
+
+
+def get_user_info(session: requests.Session, headers: dict) -> tuple[dict | None, str]:
+    """
+    通过 /api/user/self 接口获取用户信息。
+    返回 (user_info, error_reason)
+    """
     url = f"{SITE_URL}/api/user/self"
     try:
         resp = session.get(url, headers=headers, timeout=30)
@@ -228,18 +172,25 @@ def get_user_info(session: requests.Session, headers: dict) -> dict | None:
                     "username": user_data.get("username", ""),
                     "id": user_data.get("id", 0),
                     "raw": user_data,
-                }
+                }, ""
             else:
+                reason = diagnose_auth_failure(resp.status_code, resp.text)
                 log("WARN", f"API 返回非成功: {data}")
+                return None, reason
         else:
+            reason = diagnose_auth_failure(resp.status_code, resp.text)
             log("WARN", f"API HTTP {resp.status_code}: {resp.text[:200]}")
+            return None, reason
     except Exception as e:
         log("WARN", f"获取用户信息失败: {e}")
+        return None, f"请求异常: {e}"
 
-    return None
 
-
-def do_check_in(session: requests.Session, headers: dict) -> bool:
+def do_check_in(session: requests.Session, headers: dict) -> tuple[bool, str]:
+    """
+    调用签到接口 POST /api/user/sign_in
+    返回 (is_success, status_text)
+    """
     url = f"{SITE_URL}/api/user/sign_in"
 
     checkin_headers = headers.copy()
@@ -255,30 +206,32 @@ def do_check_in(session: requests.Session, headers: dict) -> bool:
                 result = resp.json()
                 if result.get("ret") == 1 or result.get("code") == 0 or result.get("success"):
                     log("INFO", "✅ 签到成功！")
-                    return True
+                    return True, "✅ 签到成功"
                 else:
                     error_msg = result.get("msg", result.get("message", "Unknown error"))
                     already_keywords = ["已经签到", "已签到", "重复签到", "already checked", "already signed"]
                     if any(kw in str(error_msg).lower() for kw in already_keywords):
                         log("INFO", "今日已签到过")
-                        return True
+                        return True, "✅ 今日已签到"
                     log("WARN", f"签到失败: {error_msg}")
-                    return False
+                    return False, f"⚠️ 签到失败: {error_msg}"
             except json.JSONDecodeError:
                 if "success" in resp.text.lower():
                     log("INFO", "✅ 签到成功！")
-                    return True
+                    return True, "✅ 签到成功"
                 log("WARN", f"签到响应格式异常: {resp.text[:200]}")
-                return False
+                return False, "⚠️ 签到响应格式异常"
         else:
+            reason = diagnose_auth_failure(resp.status_code, resp.text)
             log("WARN", f"签到失败: HTTP {resp.status_code}: {resp.text[:200]}")
-            return False
+            return False, f"❌ {reason}"
     except Exception as e:
         log("ERROR", f"签到请求异常: {e}")
-        return False
+        return False, f"❌ 签到请求异常: {e}"
 
 
 def format_balance(quota: int) -> str:
+    """将 quota 转换为美元显示"""
     if quota is None:
         return "N/A"
     balance = quota / QUOTA_PER_DOLLAR
@@ -300,8 +253,8 @@ def run_checkin():
         log("ERROR", "USER_ID 未配置，请设置 USER_ID 环境变量")
         sys.exit(1)
 
-    if not SESSION and not ACCESS_TOKEN:
-        log("ERROR", "SESSION 和 ACCESS_TOKEN 均未配置，请至少设置其中一项")
+    if not ACCESS_TOKEN and not SESSION:
+        log("ERROR", "ACCESS_TOKEN 和 SESSION 均未配置，请至少设置其中一项")
         sys.exit(1)
 
     waf_cookies = get_waf_cookies()
@@ -323,15 +276,15 @@ def run_checkin():
     headers = build_headers()
 
     log("INFO", "通过 API 验证登录状态...")
-    user_info_1 = get_user_info(session, headers)
+    user_info_1, auth_err = get_user_info(session, headers)
 
     if not user_info_1:
-        log("ERROR", "API 验证失败，ACCESS_TOKEN 或 SESSION 可能已过期")
+        log("ERROR", f"API 验证失败: {auth_err}")
         send_telegram(
             f"❌ <b>Anyrouter 登录失败</b>\n"
             f"👤 账户: {html.escape(USER_ID)}\n"
             f"⏱️ 时间: {now_str}\n"
-            f"📝 原因: 鉴权失败，请检查并更新 ACCESS_TOKEN / SESSION"
+            f"📝 原因: {html.escape(auth_err)}"
         )
         sys.exit(1)
 
@@ -344,12 +297,12 @@ def run_checkin():
     log("INFO", f"API Quota: {user_info_1.get('quota')}, Used: {user_info_1.get('used_quota')}")
 
     log("INFO", "执行签到领币...")
-    do_check_in(session, headers)
+    _, checkin_status = do_check_in(session, headers)
 
     log("INFO", "等待 3 秒后重新获取余额...")
     time.sleep(3)
 
-    user_info_2 = get_user_info(session, headers)
+    user_info_2, _ = get_user_info(session, headers)
     second_balance = format_balance(user_info_2.get("quota", 0)) if user_info_2 else "N/A"
     log("INFO", f"刷新后余额: {second_balance}")
     if user_info_2:
@@ -360,29 +313,13 @@ def run_checkin():
     else:
         log("INFO", f"余额未变化: {first_balance}")
 
-    remaining_days, need_update = check_session_expiry(SESSION)
-
-    session_status = ""
-    if need_update:
-        log("WARN", "Session 即将过期，尝试更新 GitHub Secret...")
-        success = update_github_secret("SESSION", SESSION)
-        if success:
-            session_status = f"✅ Session 已自动更新（剩余 {remaining_days:.1f} 天）" if remaining_days else "✅ Session 已自动更新"
-        else:
-            session_status = f"⚠️ Session 剩余 {remaining_days:.1f} 天，Secret 更新失败，请手动更新" if remaining_days else "⚠️ Session 需手动更新"
-    else:
-        if remaining_days is not None:
-            session_status = f"✅ Session 有效（剩余 {remaining_days:.1f} 天）"
-        else:
-            session_status = "⚠️ Session 有效期未知"
-
     message = (
         f"🎁 <b>Anyrouter 签到通知</b>\n\n"
         f"👤 登录账户: {html.escape(USER_ID)}\n"
         f"💰 昨日余额: {html.escape(first_balance)}\n"
         f"💰 当前余额: {html.escape(second_balance)}\n"
         f"⏱️ 登录时间: {now_str}\n"
-        f"📋 {html.escape(session_status)}"
+        f"📋 {html.escape(checkin_status)}"
     )
 
     send_telegram(message)
