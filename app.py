@@ -54,7 +54,7 @@ def send_telegram(message: str) -> bool:
 
 def get_waf_cookies() -> dict:
     """使用 Playwright 浏览器访问登录页面，获取 WAF Cookie"""
-    log("INFO", f"使用浏览器获取 WAF Cookie（访问 {SITE_URL}/login）...")
+    log("INFO", f"使用浏览器获取 WAF Cookie（访问 {SITE_URL}/sign-in）...")
     waf_cookies = {}
 
     with sync_playwright() as p:
@@ -79,7 +79,7 @@ def get_waf_cookies() -> dict:
         page = context.new_page()
 
         try:
-            page.goto(f"{SITE_URL}/login", wait_until="domcontentloaded", timeout=30000)
+            page.goto(f"{SITE_URL}/sign-in", wait_until="domcontentloaded", timeout=30000)
         except Exception as e:
             log("WARN", f"访问登录页面失败: {e}")
 
@@ -188,10 +188,10 @@ def get_user_info(session: requests.Session, headers: dict) -> tuple[dict | None
 
 def do_check_in(session: requests.Session, headers: dict) -> tuple[bool, str]:
     """
-    调用签到接口 POST /api/user/sign_in
+    调用签到接口 POST /api/user/checkin
     返回 (is_success, status_text)
     """
-    url = f"{SITE_URL}/api/user/sign_in"
+    url = f"{SITE_URL}/api/user/checkin"
 
     checkin_headers = headers.copy()
     checkin_headers["Content-Type"] = "application/json"
@@ -223,7 +223,7 @@ def do_check_in(session: requests.Session, headers: dict) -> tuple[bool, str]:
                 return False, "⚠️ 签到响应格式异常"
         elif resp.status_code == 404:
             log("INFO", f"签到接口返回 404（可能今日已处理或入口已关闭）: {url}")
-            return True, "ℹ️ 今日已处理或签到入口已关闭（404）"
+            return False, "❌ 签到接口返回 404（入口已关闭或路径已变更）"
         else:
             reason = diagnose_auth_failure(resp.status_code, resp.text)
             log("WARN", f"签到失败: HTTP {resp.status_code}: {resp.text[:200]}")
@@ -300,7 +300,7 @@ def run_checkin():
     log("INFO", f"API Quota: {user_info_1.get('quota')}, Used: {user_info_1.get('used_quota')}")
 
     log("INFO", "执行签到领币...")
-    _, checkin_status = do_check_in(session, headers)
+    checkin_ok, checkin_status = do_check_in(session, headers)
 
     log("INFO", "等待 3 秒后重新获取余额...")
     time.sleep(3)
@@ -326,7 +326,7 @@ def run_checkin():
     )
 
     send_telegram(message)
-    log("INFO", "=== 脚本执行完毕 ===")
+    log("INFO", "=== 脚本执行完毕 ==="); sys.exit(0 if checkin_ok else 1)
 
 
 def main():
