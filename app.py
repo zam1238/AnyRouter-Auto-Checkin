@@ -280,7 +280,7 @@ def run_checkin():
             else:
                 msg = result.get("message", "unknown error")
                 log("WARN", f"Check-in failed: {msg}")
-                if any(k in msg for k in ["already", "repeat", "done", "\u5df2\u7b7e\u5230", "\u91cd\u590d\u7b7e\u5230", "\u4eca\u65e5\u5df2\u7b7e"]):
+                if any(k in str(msg).lower() for k in ["already", "repeat", "done", "\u5df2\u7b7e\u5230", "\u91cd\u590d\u7b7e\u5230", "\u4eca\u65e5\u5df2\u7b7e"]):
                     username = account_info.get("username", USER_ID) if account_info else USER_ID
                     balance_text = ""
                     if balance_before is not None:
