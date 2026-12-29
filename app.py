@@ -188,11 +188,11 @@ def format_balance(quota) -> str:
 def run_checkin():
     if not USER_ID:
         log("ERROR", "USER_ID is empty")
-        send_telegram("AnyRouter check-in failed: USER_ID is empty")
+        send_telegram("AnyRouter 签到失败：USER_ID 为空")
         sys.exit(1)
     if not SESSION and not ACCESS_TOKEN:
         log("ERROR", "SESSION and ACCESS_TOKEN are both empty; set at least one")
-        send_telegram("AnyRouter check-in failed: SESSION and ACCESS_TOKEN are both empty")
+        send_telegram("AnyRouter 签到失败：SESSION 和 ACCESS_TOKEN 均为空")
         sys.exit(1)
     if ACCESS_TOKEN:
         log("INFO", "Using ACCESS_TOKEN auth")
@@ -237,8 +237,8 @@ def run_checkin():
                 balance_before = account_info.get("quota")
                 log(
                     "INFO",
-                    f"User: {account_info.get('username')} "
-                    f"balance: {format_balance(balance_before)}",
+                    f"👤 用户：{account_info.get('username')} "
+                    f"💰 余额：{format_balance(balance_before)}",
                 )
             else:
                 log("WARN", f"User info failed: {data.get('message')}")
@@ -259,20 +259,21 @@ def run_checkin():
                 quota = result.get("data", {}).get("quota")
                 reward_text = ""
                 if quota is not None:
-                    reward_text = f"\nReward: {format_balance(quota)}"
+                    reward_text = f"\n🎁 奖励：{format_balance(quota)}"
                 balance_text = ""
                 try:
                     resp2 = session.get(f"{SITE_URL}/api/user/self", timeout=30)
                     if resp2.status_code == 200:
                         d2 = resp2.json()
                         if d2.get("success"):
-                            balance_text = f"\nBalance: {format_balance(d2['data'].get('quota'))}"
+                            balance_text = f"\n💰 余额：{format_balance(d2['data'].get('quota'))}"
                 except Exception:
                     pass
                 username = account_info.get("username", USER_ID) if account_info else USER_ID
                 message = (
-                    f"<b>AnyRouter check-in OK</b>\n"
-                    f"User: {html.escape(str(username))}"
+                    f"✅ <b>AnyRouter 签到成功</b>
+━━━━━━━━━━━━\n"
+                    f"👤 用户：{html.escape(str(username))}"
                     f"{reward_text}{balance_text}"
                 )
                 log("INFO", "Check-in succeeded")
@@ -284,19 +285,22 @@ def run_checkin():
                     username = account_info.get("username", USER_ID) if account_info else USER_ID
                     balance_text = ""
                     if balance_before is not None:
-                        balance_text = f"\nBalance: {format_balance(balance_before)}"
+                        balance_text = f"\n💰 余额：{format_balance(balance_before)}"
                     message = (
-                        f"<b>AnyRouter already checked in today</b>\n"
-                        f"User: {html.escape(str(username))}{balance_text}"
+                        f"ℹ️ <b>AnyRouter 今日已签到</b>
+━━━━━━━━━━━━\n"
+                        f"👤 用户：{html.escape(str(username))}{balance_text}"
                     )
                     send_telegram(message)
                 else:
-                    send_telegram(f"<b>AnyRouter check-in failed</b>\nReason: {html.escape(str(msg))}")
+                    send_telegram(f"❌ <b>AnyRouter 签到失败</b>
+━━━━━━━━━━━━\n⚠️ 原因：{html.escape(str(msg))}")
                     sys.exit(1)
         else:
             log("ERROR", f"Check-in HTTP {resp.status_code}: {resp.text[:500]}")
             send_telegram(
-                f"<b>AnyRouter check-in failed</b>\nHTTP {resp.status_code}: "
+                f"❌ <b>AnyRouter 签到失败</b>
+━━━━━━━━━━━━\nHTTP {resp.status_code}: "
                 f"{html.escape(resp.text[:200])}"
             )
             sys.exit(1)
@@ -305,7 +309,8 @@ def run_checkin():
     except Exception as e:
         log("ERROR", f"Check-in error: {_redact(e)}")
         traceback.print_exc()
-        send_telegram(f"<b>AnyRouter check-in error</b>\n{html.escape(_redact(e))}")
+        send_telegram(f"❌ <b>AnyRouter 签到失败</b>
+━━━━━━━━━━━━\n{html.escape(_redact(e))}")
         sys.exit(1)
 
 
@@ -320,7 +325,8 @@ def main():
     except Exception as e:
         log("ERROR", f"Fatal: {_redact(e)}")
         traceback.print_exc()
-        send_telegram(f"<b>AnyRouter check-in error</b>\n{html.escape(_redact(e))}")
+        send_telegram(f"❌ <b>AnyRouter 签到失败</b>
+━━━━━━━━━━━━\n{html.escape(_redact(e))}")
         sys.exit(1)
     finally:
         stop_hysteria()
