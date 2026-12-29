@@ -271,8 +271,7 @@ def run_checkin():
                     pass
                 username = account_info.get("username", USER_ID) if account_info else USER_ID
                 message = (
-                    f"✅ <b>AnyRouter 签到成功</b>
-━━━━━━━━━━━━\n"
+                    f"✅ <b>AnyRouter 签到成功</b>\n━━━━━━━━━━━━\n"
                     f"👤 用户：{html.escape(str(username))}"
                     f"{reward_text}{balance_text}"
                 )
@@ -287,20 +286,17 @@ def run_checkin():
                     if balance_before is not None:
                         balance_text = f"\n💰 余额：{format_balance(balance_before)}"
                     message = (
-                        f"ℹ️ <b>AnyRouter 今日已签到</b>
-━━━━━━━━━━━━\n"
+                        f"ℹ️ <b>AnyRouter 今日已签到</b>\n━━━━━━━━━━━━\n"
                         f"👤 用户：{html.escape(str(username))}{balance_text}"
                     )
                     send_telegram(message)
                 else:
-                    send_telegram(f"❌ <b>AnyRouter 签到失败</b>
-━━━━━━━━━━━━\n⚠️ 原因：{html.escape(str(msg))}")
+                    send_telegram(f"❌ <b>AnyRouter 签到失败</b>\n━━━━━━━━━━━━\n⚠️ 原因：{html.escape(str(msg))}")
                     sys.exit(1)
         else:
             log("ERROR", f"Check-in HTTP {resp.status_code}: {resp.text[:500]}")
             send_telegram(
-                f"❌ <b>AnyRouter 签到失败</b>
-━━━━━━━━━━━━\nHTTP {resp.status_code}: "
+                f"❌ <b>AnyRouter 签到失败</b>\n━━━━━━━━━━━━\nHTTP {resp.status_code}: "
                 f"{html.escape(resp.text[:200])}"
             )
             sys.exit(1)
@@ -309,8 +305,7 @@ def run_checkin():
     except Exception as e:
         log("ERROR", f"Check-in error: {_redact(e)}")
         traceback.print_exc()
-        send_telegram(f"❌ <b>AnyRouter 签到失败</b>
-━━━━━━━━━━━━\n{html.escape(_redact(e))}")
+        send_telegram(f"❌ <b>AnyRouter 签到失败</b>\n━━━━━━━━━━━━\n{html.escape(_redact(e))}")
         sys.exit(1)
 
 
@@ -325,8 +320,7 @@ def main():
     except Exception as e:
         log("ERROR", f"Fatal: {_redact(e)}")
         traceback.print_exc()
-        send_telegram(f"❌ <b>AnyRouter 签到失败</b>
-━━━━━━━━━━━━\n{html.escape(_redact(e))}")
+        send_telegram(f"❌ <b>AnyRouter 签到失败</b>\n━━━━━━━━━━━━\n{html.escape(_redact(e))}")
         sys.exit(1)
     finally:
         stop_hysteria()
