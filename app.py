@@ -247,7 +247,7 @@ def run_checkin():
     except Exception as e:
         log("WARN", f"User info error: {_redact(e)}")
     try:
-        resp = session.post(f"{SITE_URL}/api/user/sign_in", timeout=30)
+        resp = session.post(f"{SITE_URL}/api/user/checkin", timeout=30)
         log("INFO", f"Check-in status: {resp.status_code}")
         if resp.status_code == 200:
             try:
